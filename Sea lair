@@ -1,0 +1,379 @@
+-- ==========================================
+-- SEA HUNTER V2 - GUI + AUTO SCAN + AUTO SAIL
+-- ==========================================
+
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
+
+local LocalPlayer = Players.LocalPlayer
+
+-- Xóa GUI cũ nếu chạy lại script
+local guiName = "SeaHunterV2_GUI"
+if CoreGui:FindFirstChild(guiName) then
+    CoreGui[guiName]:Destroy()
+end
+if LocalPlayer.PlayerGui:FindFirstChild(guiName) then
+    LocalPlayer.PlayerGui[guiName]:Destroy()
+end
+
+-- Cấu hình mặc định
+local Config = {
+    AutoHunt = false,
+    AutoSail = false,
+    TweenSpeed = 220,
+    HeightOffset = 80,
+    ScanInterval = 1.5,
+    SailDirection = Vector3.new(0, 0, -1), -- Hướng đi ra biển (Z âm mặc định)
+    SelectedIslands = {
+        ["Prehistoric Island"] = true,
+        ["Kitsune Island"] = true,
+        ["Mirage Island"] = true,
+        ["Frozen Dimension"] = true,
+        ["Submerged Island"] = true,
+    },
+    CustomIslandName = ""
+}
+
+-- ==========================================
+-- HÀM HỖ TRỢ LOGIC
+-- ==========================================
+local currentTween = nil
+local noclipConn = nil
+
+local function getCharacter()
+    return LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+end
+
+local function getRoot()
+    local char = LocalPlayer.Character
+    return char and char:FindFirstChild("HumanoidRootPart")
+end
+
+local function stopTween()
+    if currentTween then
+        currentTween:Cancel()
+        currentTween = nil
+    end
+    if noclipConn then
+        noclipConn:Disconnect()
+        noclipConn = nil
+    end
+end
+
+local function tweenTo(targetCFrame)
+    local root = getRoot()
+    if not root or not targetCFrame then return end
+
+    stopTween()
+
+    local distance = (root.Position - targetCFrame.Position).Magnitude
+    local duration = math.max(distance / math.max(Config.TweenSpeed, 50), 0.1)
+
+    noclipConn = RunService.Stepped:Connect(function()
+        local char = LocalPlayer.Character
+        if char then
+            for _, part in ipairs(char:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.CanCollide = false
+                end
+            end
+        end
+    end)
+
+    local tweenInfo = TweenInfo.new(duration, Enum.EasingStyle.Linear, Enum.EasingDirection.Out)
+    currentTween = TweenService:Create(root, tweenInfo, { CFrame = targetCFrame })
+    currentTween:Play()
+    currentTween.Completed:Connect(function()
+        stopTween()
+    end)
+end
+
+local function findTargetIsland()
+    local searchFolders = {
+        workspace:FindFirstChild("Map"),
+        workspace:FindFirstChild("_WorldOrigin"),
+        workspace
+    }
+
+    local targets = {}
+    for name, enabled in pairs(Config.SelectedIslands) do
+        if enabled then
+            table.insert(targets, name)
+        end
+    end
+    if Config.CustomIslandName ~= "" then
+        table.insert(targets, Config.CustomIslandName)
+    end
+
+    for _, folder in ipairs(searchFolders) do
+        if folder then
+            for _, islandName in ipairs(targets) do
+                local island = folder:FindFirstChild(islandName, true)
+                if island then
+                    return island
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function getIslandCFrame(island)
+    if island:IsA("Model") then
+        return island:GetPivot() + Vector3.new(0, Config.HeightOffset, 0)
+    elseif island:IsA("BasePart") then
+        return island.CFrame + Vector3.new(0, Config.HeightOffset, 0)
+    end
+    return nil
+end
+
+-- Lấy ghế lái thuyền mà nhân vật đang ngồi
+local function getSeatedBoat()
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if hum and hum.SeatPart and hum.SeatPart:IsA("VehicleSeat") then
+        return hum.SeatPart
+    end
+    return nil
+end
+
+-- ==========================================
+-- TẠO GIAO DIỆN GUI
+-- ==========================================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = guiName
+ScreenGui.ResetOnSpawn = false
+
+local parentSuccess = pcall(function()
+    ScreenGui.Parent = CoreGui
+end)
+if not parentSuccess then
+    ScreenGui.Parent = LocalPlayer.PlayerGui
+end
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0, 280, 0, 390)
+MainFrame.Position = UDim2.new(0.05, 0, 0.25, 0)
+MainFrame.BackgroundColor3 = Color3.fromRGB(22, 24, 30)
+MainFrame.BorderSizePixel = 0
+MainFrame.Active = true
+MainFrame.Draggable = true
+MainFrame.Parent = ScreenGui
+
+local UICorner = Instance.new("UICorner", MainFrame)
+UICorner.CornerRadius = UDim.new(0, 10)
+
+local Stroke = Instance.new("UIStroke", MainFrame)
+Stroke.Color = Color3.fromRGB(65, 130, 255)
+Stroke.Thickness = 1.5
+
+-- Thanh tiêu đề
+local Title = Instance.new("TextLabel", MainFrame)
+Title.Size = UDim2.new(1, -40, 0, 36)
+Title.Position = UDim2.new(0, 12, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "SeaHunter v2 - Săn Đảo"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 15
+Title.TextXAlignment = Enum.TextXAlignment.Left
+
+local CloseBtn = Instance.new("TextButton", MainFrame)
+CloseBtn.Size = UDim2.new(0, 28, 0, 28)
+CloseBtn.Position = UDim2.new(1, -34, 0, 4)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(45, 48, 58)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 100, 100)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 13
+Instance.new("UICorner", CloseBtn).CornerRadius = UDim.new(0, 6)
+CloseBtn.MouseButton1Click:Connect(function()
+    Config.AutoHunt = false
+    Config.AutoSail = false
+    stopTween()
+    ScreenGui:Destroy()
+end)
+
+-- Nhãn trạng thái
+local StatusLabel = Instance.new("TextLabel", MainFrame)
+StatusLabel.Size = UDim2.new(1, -24, 0, 24)
+StatusLabel.Position = UDim2.new(0, 12, 0, 38)
+StatusLabel.BackgroundColor3 = Color3.fromRGB(32, 35, 44)
+StatusLabel.Text = "Trạng thái: Đang chờ..."
+StatusLabel.TextColor3 = Color3.fromRGB(180, 210, 255)
+StatusLabel.Font = Enum.Font.Gotham
+StatusLabel.TextSize = 12
+Instance.new("UICorner", StatusLabel).CornerRadius = UDim.new(0, 6)
+
+-- Hàm tạo nút Toggle
+local function createToggle(text, yPos, defaultState, callback)
+    local btn = Instance.new("TextButton", MainFrame)
+    btn.Size = UDim2.new(1, -24, 0, 32)
+    btn.Position = UDim2.new(0, 12, 0, yPos)
+    btn.BackgroundColor3 = defaultState and Color3.fromRGB(46, 160, 67) or Color3.fromRGB(42, 46, 56)
+    btn.Text = text .. (defaultState and ": BẬT" or ": TẮT")
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamSemibold
+    btn.TextSize = 13
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+    local state = defaultState
+    btn.MouseButton1Click:Connect(function()
+        state = not state
+        btn.BackgroundColor3 = state and Color3.fromRGB(46, 160, 67) or Color3.fromRGB(42, 46, 56)
+        btn.Text = text .. (state and ": BẬT" or ": TẮT")
+        callback(state)
+    end)
+    return btn
+end
+
+-- Nút Auto Hunt & Auto Sail
+createToggle("Tự Quét & Bay Tới Đảo", 70, false, function(val)
+    Config.AutoHunt = val
+    if not val then
+        stopTween()
+        StatusLabel.Text = "Trạng thái: Đã tắt săn đảo."
+    else
+        StatusLabel.Text = "Trạng thái: Đang quét đảo..."
+    end
+end)
+
+createToggle("Tự Lái Thuyền Ra Biển", 108, false, function(val)
+    Config.AutoSail = val
+    if val then
+        StatusLabel.Text = "Trạng thái: Đang lái thuyền (ngồi vào ghế)."
+    end
+end)
+
+-- Chỉnh tốc độ bay
+local SpeedLabel = Instance.new("TextLabel", MainFrame)
+SpeedLabel.Size = UDim2.new(1, -24, 0, 20)
+SpeedLabel.Position = UDim2.new(0, 12, 0, 148)
+SpeedLabel.BackgroundTransparency = 1
+SpeedLabel.Text = "Tốc độ bay (TweenSpeed): " .. Config.TweenSpeed
+SpeedLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+SpeedLabel.Font = Enum.Font.Gotham
+SpeedLabel.TextSize = 12
+SpeedLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local SpeedDown = Instance.new("TextButton", MainFrame)
+SpeedDown.Size = UDim2.new(0.47, -12, 0, 26)
+SpeedDown.Position = UDim2.new(0, 12, 0, 170)
+SpeedDown.BackgroundColor3 = Color3.fromRGB(48, 52, 64)
+SpeedDown.Text = "- 20 Tốc độ"
+SpeedDown.TextColor3 = Color3.fromRGB(255, 255, 255)
+SpeedDown.Font = Enum.Font.Gotham
+SpeedDown.TextSize = 12
+Instance.new("UICorner", SpeedDown).CornerRadius = UDim.new(0, 6)
+
+local SpeedUp = Instance.new("TextButton", MainFrame)
+SpeedUp.Size = UDim2.new(0.47, -12, 0, 26)
+SpeedUp.Position = UDim2.new(0.53, 0, 0, 170)
+SpeedUp.BackgroundColor3 = Color3.fromRGB(48, 52, 64)
+SpeedUp.Text = "+ 20 Tốc độ"
+SpeedUp.TextColor3 = Color3.fromRGB(255, 255, 255)
+SpeedUp.Font = Enum.Font.Gotham
+SpeedUp.TextSize = 12
+Instance.new("UICorner", SpeedUp).CornerRadius = UDim.new(0, 6)
+
+SpeedDown.MouseButton1Click:Connect(function()
+    Config.TweenSpeed = math.max(80, Config.TweenSpeed - 20)
+    SpeedLabel.Text = "Tốc độ bay (TweenSpeed): " .. Config.TweenSpeed
+end)
+
+SpeedUp.MouseButton1Click:Connect(function()
+    Config.TweenSpeed = math.min(400, Config.TweenSpeed + 20)
+    SpeedLabel.Text = "Tốc độ bay (TweenSpeed): " .. Config.TweenSpeed
+end)
+
+-- Ô nhập tên đảo Dungeon / Raid mới
+local CustomBox = Instance.new("TextBox", MainFrame)
+CustomBox.Size = UDim2.new(1, -24, 0, 28)
+CustomBox.Position = UDim2.new(0, 12, 0, 206)
+CustomBox.BackgroundColor3 = Color3.fromRGB(34, 38, 48)
+CustomBox.PlaceholderText = "Nhập tên đảo mới (vd: Dungeon Island)..."
+CustomBox.Text = ""
+CustomBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+CustomBox.PlaceholderColor3 = Color3.fromRGB(140, 145, 160)
+CustomBox.Font = Enum.Font.Gotham
+CustomBox.TextSize = 11
+Instance.new("UICorner", CustomBox).CornerRadius = UDim.new(0, 6)
+
+CustomBox.FocusLost:Connect(function()
+    Config.CustomIslandName = CustomBox.Text
+end)
+
+-- Danh sách chọn đảo nhanh
+local IslandListLabel = Instance.new("TextLabel", MainFrame)
+IslandListLabel.Size = UDim2.new(1, -24, 0, 18)
+IslandListLabel.Position = UDim2.new(0, 12, 0, 240)
+IslandListLabel.BackgroundTransparency = 1
+IslandListLabel.Text = "Chọn đảo cần săn:"
+IslandListLabel.TextColor3 = Color3.fromRGB(180, 185, 200)
+IslandListLabel.Font = Enum.Font.GothamSemibold
+IslandListLabel.TextSize = 12
+IslandListLabel.TextXAlignment = Enum.TextXAlignment.Left
+
+local ScrollFrame = Instance.new("ScrollingFrame", MainFrame)
+ScrollFrame.Size = UDim2.new(1, -24, 0, 118)
+ScrollFrame.Position = UDim2.new(0, 12, 0, 260)
+ScrollFrame.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
+ScrollFrame.BorderSizePixel = 0
+ScrollFrame.ScrollBarThickness = 4
+ScrollFrame.CanvasSize = UDim2.new(0, 0, 0, 160)
+Instance.new("UICorner", ScrollFrame).CornerRadius = UDim.new(0, 6)
+
+local UIList = Instance.new("UIListLayout", ScrollFrame)
+UIList.Padding = UDim.new(0, 4)
+
+for islandName, enabled in pairs(Config.SelectedIslands) do
+    local itemBtn = Instance.new("TextButton", ScrollFrame)
+    itemBtn.Size = UDim2.new(1, -8, 0, 26)
+    itemBtn.BackgroundColor3 = enabled and Color3.fromRGB(40, 95, 180) or Color3.fromRGB(42, 46, 56)
+    itemBtn.Text = (enabled and "[✓] " or "[ ] ") .. islandName
+    itemBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    itemBtn.Font = Enum.Font.Gotham
+    itemBtn.TextSize = 12
+    itemBtn.TextXAlignment = Enum.TextXAlignment.Left
+    Instance.new("UICorner", itemBtn).CornerRadius = UDim.new(0, 5)
+
+    itemBtn.MouseButton1Click:Connect(function()
+        Config.SelectedIslands[islandName] = not Config.SelectedIslands[islandName]
+        local active = Config.SelectedIslands[islandName]
+        itemBtn.BackgroundColor3 = active and Color3.fromRGB(40, 95, 180) or Color3.fromRGB(42, 46, 56)
+        itemBtn.Text = (active and "[✓] " or "[ ] ") .. islandName
+    end)
+end
+
+-- ==========================================
+-- VÒNG LẶP CHÍNH: SĂN ĐẢO & LÁI THUYỀN
+-- ==========================================
+task.spawn(function()
+    while ScreenGui.Parent do
+        if Config.AutoHunt then
+            local island = findTargetIsland()
+            if island then
+                StatusLabel.Text = "Tìm thấy: " .. island.Name
+                local targetCF = getIslandCFrame(island)
+                local root = getRoot()
+                if targetCF and root and (root.Position - targetCF.Position).Magnitude > 50 then
+                    tweenTo(targetCF)
+                end
+            else
+                StatusLabel.Text = "Đang quét đảo ngoài biển..."
+            end
+        end
+
+        if Config.AutoSail then
+            local seat = getSeatedBoat()
+            if seat then
+                -- Đẩy thuyền chạy thẳng về hướng biển xa
+                seat.AssemblyLinearVelocity = seat.CFrame.LookVector * 85
+            end
+        end
+
+        task.wait(Config.ScanInterval)
+    end
+end)
